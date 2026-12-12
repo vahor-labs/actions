@@ -1,0 +1,76 @@
+name: Build deployment image
+on:
+  workflow_call:
+    inputs:
+      runner:
+        type: string
+        description: Runner label or scale set for trusted builds
+        default: ubuntu-latest
+    outputs:
+      image:
+        description: Fully qualified immutable image reference
+        value: ${{ jobs.build.outputs.image }}
+      revision:
+        description: Exact commit used for the container
+        value: ${{ jobs.build.outputs.revision }}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: image-${{ github.repository }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    if: >-
+      (github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) ||
+      (github.event_name == 'pull_request' && github.event.action != 'closed' &&
+      github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.image.outputs.name }}@${{ steps.build.outputs.digest }}
+      revision: ${{ steps.image.outputs.revision }}
+    steps:
+      - name: Select revision and tag
+        id: image
+        shell: bash
+        env:
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          echo "name=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+          echo "revision=$SHA" >> "$GITHUB_OUTPUT"
+          tag="sha-$SHA"
+          if [[ -n "$PR" ]]; then tag="pr-$PR-$SHA"; fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ steps.image.outputs.revision }}
+          persist-credentials: false
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
+
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
+        id: build
+        with:
+          context: .
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.image.outputs.name }}:${{ steps.image.outputs.tag }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ steps.image.outputs.revision }}
+          build-args: APP_BUILD_SHA=${{ steps.image.outputs.revision }}

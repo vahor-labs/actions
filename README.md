@@ -33,6 +33,7 @@ Uses `GITHUB_TOKEN`; no deployment secrets needed.
 
 | Workflow | Caller event | Required permissions |
 | --- | --- | --- |
+| [deploy.yml](.github/workflows/deploy.yml) | Main push, manual dispatch or same-repository PR | `contents: read`, `packages: write` |
 | [main-build.yml](.github/workflows/main-build.yml) | Push to `main` or manual dispatch | `contents: read`, `packages: write` |
 | [pr-build.yml](.github/workflows/pr-build.yml) | PR opened, synchronized or reopened | `contents: read`, `packages: write`, `pull-requests: write` |
 | [image-cleanup.yml](.github/workflows/image-cleanup.yml) | PR closed, schedule or manual dispatch | `contents: read`, `packages: write` |
@@ -119,3 +120,11 @@ Shared versions are preserved. Builds never delete images.
 ## License
 
 [MIT](LICENSE).
+
+## Immutable deployment builds
+
+Call `deploy.yml` to publish a Dockerfile from a private repository without
+sharing a registry password. Pass a trusted private runner label in `runner`
+if required. The job skips forks and closed PRs. It returns the image digest
+reference and source revision for the deployment system. It never receives
+cluster credentials or publishes a mutable production tag.
