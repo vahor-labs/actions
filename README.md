@@ -142,3 +142,6 @@ identifiers. The identity must trust only the pinned reusable workflow.
 Leave `PREVIEW_BASE` unset for private deployments. For public deployments
 the check summary and PR comment link to the preview after a successful
 HTTPS probe at `PREVIEW_HEALTH` (default `/`).
+
+Set `PREVIEW_PATH` when the usable endpoint differs from the root, for example
+`/mcp` with a separate `/health` probe.

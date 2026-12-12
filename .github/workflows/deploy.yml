@@ -93,10 +93,11 @@ jobs:
       pull-requests: write
     steps:
       - name: Deploy and report status
-        uses: vahor-labs/actions/.github/actions/preview-deploy@af00b29acdfc33c6d5f1977ca34d6ae2ff563ab6
+        uses: vahor-labs/actions/.github/actions/preview-deploy@95c4b7670defdd0f13cf8d7601e5fc3fe5a09d21
         env:
           TRIGGER_IDENTITY: ${{ vars.PREVIEW_TRIGGER_IDENTITY }}
           TRIGGER_PROJECT: ${{ vars.PREVIEW_TRIGGER_PROJECT }}
           IMAGE_DIGEST: ${{ needs.build.result == 'success' && needs.build.outputs.digest || '' }}
           PREVIEW_BASE: ${{ vars.PREVIEW_BASE }}
           PREVIEW_HEALTH: ${{ vars.PREVIEW_HEALTH }}
+          PREVIEW_PATH: ${{ vars.PREVIEW_PATH }}
