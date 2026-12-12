@@ -2,6 +2,10 @@ name: Build deployment image
 on:
   workflow_call:
     inputs:
+      preview:
+        type: boolean
+        description: Dispatch the image and maintain a PR comment
+        default: false
       runner:
         type: string
         description: Runner label or scale set for trusted builds
@@ -34,6 +38,7 @@ jobs:
       packages: write
     outputs:
       image: ${{ steps.image.outputs.name }}@${{ steps.build.outputs.digest }}
+      digest: ${{ steps.build.outputs.digest }}
       revision: ${{ steps.image.outputs.revision }}
     steps:
       - name: Select revision and tag
@@ -74,3 +79,24 @@ jobs:
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ steps.image.outputs.revision }}
           build-args: APP_BUILD_SHA=${{ steps.image.outputs.revision }}
+
+  preview:
+    name: Preview
+    needs: build
+    if: >-
+      always() && !cancelled() && inputs.preview && github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    permissions:
+      id-token: write
+      pull-requests: write
+    steps:
+      - name: Deploy and report status
+        uses: vahor-labs/actions/.github/actions/preview-deploy@af00b29acdfc33c6d5f1977ca34d6ae2ff563ab6
+        env:
+          TRIGGER_IDENTITY: ${{ vars.PREVIEW_TRIGGER_IDENTITY }}
+          TRIGGER_PROJECT: ${{ vars.PREVIEW_TRIGGER_PROJECT }}
+          IMAGE_DIGEST: ${{ needs.build.result == 'success' && needs.build.outputs.digest || '' }}
+          PREVIEW_BASE: ${{ vars.PREVIEW_BASE }}
+          PREVIEW_HEALTH: ${{ vars.PREVIEW_HEALTH }}

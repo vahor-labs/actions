@@ -128,3 +128,17 @@ sharing a registry password. Pass a trusted private runner label in `runner`
 if required. The job skips forks and closed PRs. It returns the image digest
 reference and source revision for the deployment system. It never receives
 cluster credentials or publishes a mutable production tag.
+
+### Automatic PR previews
+
+Call the pinned deployment workflow with `preview: true` on same-repository
+PR events `opened`, `synchronize`, `reopened` and `closed`. Grant the caller
+`contents: read`, `packages: write`, `pull-requests: write` and `id-token: write`.
+
+The build has no deployment credentials. A fresh hosted job runs the pinned
+action without checking out PR code. Set repository variables
+`PREVIEW_TRIGGER_IDENTITY` and `PREVIEW_TRIGGER_PROJECT` to the Infisical
+identifiers. The identity must trust only the pinned reusable workflow.
+Leave `PREVIEW_BASE` unset for private deployments. For public deployments
+the check summary and PR comment link to the preview after a successful
+HTTPS probe at `PREVIEW_HEALTH` (default `/`).
