@@ -15,7 +15,7 @@ runs:
         script: |
           const { PreviewTrigger, PreviewStatus } = await import(process.env.PREVIEW_ACTION_PATH + '/dispatch.mjs');
           const status = new PreviewStatus(context, github, new PreviewTrigger());
-          const url = await status.run(process.env.IMAGE_DIGEST, process.env.PREVIEW_BASE);
+          const url = await status.run(process.env.IMAGE_DIGEST, process.env.PREVIEW_BASE, process.env.PREVIEW_HEALTH, process.env.PREVIEW_PATH);
           if (typeof url === 'string') {
             core.setOutput('url', url);
             await core.summary.addLink('Open preview', url).write();

@@ -111,7 +111,7 @@ export class PreviewStatus {
     return true;
   }
 
-  async run(digest, publicBase) {
+  async run(digest, publicBase, healthPath = "/", linkPath = "/") {
     const { payload, repo } = this.context;
     const repository = repo.owner + '/' + repo.repo;
     const pull = payload.pull_request;
@@ -131,8 +131,9 @@ export class PreviewStatus {
       if (!publicBase) return await this.update('Preview ready on the private cluster');
 
       const slug = repo.repo.toLowerCase().replaceAll('.', '-');
-      const url = `https://${slug}-${payload.number}.${publicBase}`;
-      const response = await fetch(url + (process.env.PREVIEW_HEALTH || '/'), { redirect: 'error', signal: AbortSignal.timeout(15000) });
+      const origin = `https://${slug}-${payload.number}.${publicBase}`;
+      const url = origin + (linkPath || "/");
+      const response = await fetch(origin + (healthPath || "/"), { redirect: 'error', signal: AbortSignal.timeout(15000) });
       if (response.status !== 200) throw new Error('HTTPS verification failed');
 
       if (await this.update(`[Open preview](${url})`)) return url;

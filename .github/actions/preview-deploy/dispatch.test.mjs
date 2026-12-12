@@ -63,3 +63,22 @@ test('a fork cannot trigger a deployment', async () => {
   await status.run(digest);
   assert.equal(events.length, 0);
 });
+
+test('probes health and links to the usable service endpoint', async t => {
+  const { status, comments } = fixture();
+  const probe = t.mock.method(globalThis, 'fetch', async () => ({ status: 200 }));
+
+  const link = await status.run(digest, 'preview.example.org', '/health', '/mcp');
+
+  assert.equal(probe.mock.calls[0].arguments[0], 'https://app-42.preview.example.org/health');
+  assert.equal(link, 'https://app-42.preview.example.org/mcp');
+  assert.ok(comments[0].body.includes(link));
+});
+
+test('withholds the URL if the public probe fails', async t => {
+  const { status, comments } = fixture();
+  t.mock.method(globalThis, 'fetch', async () => ({ status: 503 }));
+
+  await assert.rejects(status.run(digest, 'preview.example.org'), /Preview failed/);
+  assert.doesNotMatch(comments[0].body, /https:/);
+});
