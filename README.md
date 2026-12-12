@@ -33,6 +33,7 @@ Uses `GITHUB_TOKEN`; no deployment secrets needed.
 
 | Workflow | Caller event | Required permissions |
 | --- | --- | --- |
+| [deploy.yml](.github/workflows/deploy.yml) | Main push, manual dispatch or same-repository PR | `contents: read`, `packages: write` |
 | [main-build.yml](.github/workflows/main-build.yml) | Push to `main` or manual dispatch | `contents: read`, `packages: write` |
 | [pr-build.yml](.github/workflows/pr-build.yml) | PR opened, synchronized or reopened | `contents: read`, `packages: write`, `pull-requests: write` |
 | [image-cleanup.yml](.github/workflows/image-cleanup.yml) | PR closed, schedule or manual dispatch | `contents: read`, `packages: write` |
@@ -119,3 +120,28 @@ Shared versions are preserved. Builds never delete images.
 ## License
 
 [MIT](LICENSE).
+
+## Immutable deployment builds
+
+Call `deploy.yml` to publish a Dockerfile from a private repository without
+sharing a registry password. Pass a trusted private runner label in `runner`
+if required. The job skips forks and closed PRs. It returns the image digest
+reference and source revision for the deployment system. It never receives
+cluster credentials or publishes a mutable production tag.
+
+### Automatic PR previews
+
+Call the pinned deployment workflow with `preview: true` on same-repository
+PR events `opened`, `synchronize`, `reopened` and `closed`. Grant the caller
+`contents: read`, `packages: write`, `pull-requests: write` and `id-token: write`.
+
+The build has no deployment credentials. A fresh hosted job runs the pinned
+action without checking out PR code. Set repository variables
+`PREVIEW_TRIGGER_IDENTITY` and `PREVIEW_TRIGGER_PROJECT` to the Infisical
+identifiers. The identity must trust only the pinned reusable workflow.
+Leave `PREVIEW_BASE` unset for private deployments. For public deployments
+the check summary and PR comment link to the preview after a successful
+HTTPS probe at `PREVIEW_HEALTH` (default `/`).
+
+Set `PREVIEW_PATH` when the usable endpoint differs from the root, for example
+`/mcp` with a separate `/health` probe.

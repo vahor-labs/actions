@@ -1,0 +1,22 @@
+name: Deploy a preview
+description: Dispatch a trusted build and maintain a single PR comment
+outputs:
+  url:
+    description: Verified public URL
+    value: ${{ steps.deploy.outputs.url }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
+      id: deploy
+      env:
+        PREVIEW_ACTION_PATH: ${{ github.action_path }}
+      with:
+        script: |
+          const { PreviewTrigger, PreviewStatus } = await import(process.env.PREVIEW_ACTION_PATH + '/dispatch.mjs');
+          const status = new PreviewStatus(context, github, new PreviewTrigger());
+          const url = await status.run(process.env.IMAGE_DIGEST, process.env.PREVIEW_BASE, process.env.PREVIEW_HEALTH, process.env.PREVIEW_PATH);
+          if (typeof url === 'string') {
+            core.setOutput('url', url);
+            await core.summary.addLink('Open preview', url).write();
+          }
