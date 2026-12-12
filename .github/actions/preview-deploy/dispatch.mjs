@@ -93,7 +93,7 @@ export class PreviewStatus {
     this.github = github;
     this.trigger = trigger;
     this.pull = context.payload.pull_request;
-    this.number = context.payload.issue?.number ?? context.payload.number;
+    this.number = context.payload.number;
   }
 
   comment(status, sha, url) {
@@ -134,16 +134,6 @@ export class PreviewStatus {
   async run(digest, publicBase, healthPath = "/", linkPath = "/") {
     const { repo } = this.context;
     const repository = repo.owner + '/' + repo.repo;
-    if (this.context.eventName === 'issue_comment') {
-      const number = this.number;
-      const { data: current } = await this.github.rest.pulls.get({ ...repo, pull_number: number });
-
-      if (current.state !== 'open' || current.head.sha !== process.env.REQUESTED_SHA) {
-        throw new Error('The PR changed during the build. Request a fresh preview.');
-      }
-
-      this.pull = current;
-    }
 
     const pull = this.pull;
     if (pull.head.repo?.full_name !== repository) return;
