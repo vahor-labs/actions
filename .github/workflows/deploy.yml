@@ -93,7 +93,7 @@ jobs:
       pull-requests: write
     steps:
       - name: Deploy and report status
-        uses: vahor-labs/actions/.github/actions/preview-deploy@95c4b7670defdd0f13cf8d7601e5fc3fe5a09d21
+        uses: vahor-labs/actions/.github/actions/preview-deploy@261044b1b55a05a062bbb2e21147cbbd5cf3f7f0
         env:
           TRIGGER_IDENTITY: ${{ vars.PREVIEW_TRIGGER_IDENTITY }}
           TRIGGER_PROJECT: ${{ vars.PREVIEW_TRIGGER_PROJECT }}
