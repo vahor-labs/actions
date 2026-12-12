@@ -2,7 +2,7 @@ import { createSign } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 const vault = 'https://eu.infisical.com';
-const api = 'https://api.github.com';
+const github = 'https://api.github.com';
 
 async function request(url, token, body, method = body ? 'POST' : 'GET') {
   const response = await fetch(url, {
@@ -10,7 +10,7 @@ async function request(url, token, body, method = body ? 'POST' : 'GET') {
     headers: {
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
       'Content-Type': 'application/json',
-      ...(url.startsWith(api + '/') ? { 'X-GitHub-Api-Version': '2026-03-10' } : {}),
+      ...(url.startsWith(github + '/') ? { 'X-GitHub-Api-Version': '2026-03-10' } : {}),
     },
     body: body && JSON.stringify(body),
     signal: AbortSignal.timeout(15000),
@@ -51,7 +51,7 @@ export class PreviewTrigger {
     const signature = createSign('RSA-SHA256').update(data).sign(credentials.PREVIEW_PRIVATE_KEY, 'base64url');
 
     const installation = credentials.PREVIEW_INSTALLATION_ID;
-    const { token } = await request(`${api}/app/installations/${installation}/access_tokens`, data + '.' + signature, {
+    const { token } = await request(`${github}/app/installations/${installation}/access_tokens`, data + '.' + signature, {
       permissions: { actions: 'write' },
     });
 
@@ -61,7 +61,7 @@ export class PreviewTrigger {
   async deploy(inputs) {
     const credentials = await this.credentials();
     const token = await this.installationToken(credentials);
-    const actions = `${api}/repos/${credentials.PREVIEW_REPOSITORY}/actions`;
+    const actions = `${github}/repos/${credentials.PREVIEW_REPOSITORY}/actions`;
 
     try {
       const result = await request(actions + '/workflows/reconcile-previews.yml/dispatches', token, {
@@ -82,7 +82,7 @@ export class PreviewTrigger {
 
       throw new Error('Preview deployment timed out');
     } finally {
-      await request(api + '/installation/token', token, undefined, 'DELETE');
+      await request(github + '/installation/token', token, undefined, 'DELETE');
     }
   }
 }
@@ -92,19 +92,39 @@ export class PreviewStatus {
     this.context = context;
     this.github = github;
     this.trigger = trigger;
+    this.pull = context.payload.pull_request;
+    this.number = context.payload.issue?.number ?? context.payload.number;
   }
 
-  async update(message) {
-    const { payload, repo } = this.context;
-    const args = { ...repo, issue_number: payload.number };
+  comment(status, sha, url) {
+    const { repo, runId, serverUrl } = this.context;
+    const project = `${serverUrl}/${repo.owner}/${repo.repo}`;
+    const logs = `${project}/actions/runs/${runId}`;
+    const commit = `[${sha.slice(0, 7)}](${project}/commit/${sha})`;
+    const link = url ? `[Visit preview ↗](${url})` : '—';
+
+    return [
+      '### Preview deployment',
+      '',
+      '| Project | Status | Revision | Preview |',
+      '| :--- | :--- | :--- | :--- |',
+      `| ${repo.repo} | ${status} | ${commit} | ${link} |`,
+      '',
+      `[Build and deployment logs](${logs}) · Updated ${new Date().toISOString().slice(0, 16).replace('T', ' ')} UTC`,
+    ].join('\n');
+  }
+
+  async update(status, url) {
+    const { repo } = this.context;
+    const args = { ...repo, issue_number: this.number };
     const marker = '<!-- vahor-preview-status -->';
     const comments = await this.github.paginate(this.github.rest.issues.listComments, args);
     const existing = comments.find(item => item.user?.login === 'github-actions[bot]' && item.body?.includes(marker));
-    const { data: current } = await this.github.rest.pulls.get({ ...repo, pull_number: payload.number });
+    const { data: current } = await this.github.rest.pulls.get({ ...repo, pull_number: this.number });
 
-    if (current.head.sha !== payload.pull_request.head.sha || current.state !== payload.pull_request.state) return false;
+    if (current.head.sha !== this.pull.head.sha || current.state !== this.pull.state) return false;
 
-    const body = marker + '\n' + message + ' · `' + current.head.sha.slice(0, 7) + '`';
+    const body = marker + '\n' + this.comment(status, current.head.sha, url);
     if (existing) await this.github.rest.issues.updateComment({ ...repo, comment_id: existing.id, body });
     else await this.github.rest.issues.createComment({ ...args, body });
 
@@ -112,33 +132,44 @@ export class PreviewStatus {
   }
 
   async run(digest, publicBase, healthPath = "/", linkPath = "/") {
-    const { payload, repo } = this.context;
+    const { repo } = this.context;
     const repository = repo.owner + '/' + repo.repo;
-    const pull = payload.pull_request;
+    if (this.context.eventName === 'issue_comment') {
+      const number = this.number;
+      const { data: current } = await this.github.rest.pulls.get({ ...repo, pull_number: number });
+
+      if (current.state !== 'open' || current.head.sha !== process.env.REQUESTED_SHA) {
+        throw new Error('The PR changed during the build. Request a fresh preview.');
+      }
+
+      this.pull = current;
+    }
+
+    const pull = this.pull;
     if (pull.head.repo?.full_name !== repository) return;
 
-    const closed = payload.action === 'closed';
+    const closed = this.context.payload.action === 'closed';
     if (!closed && !/^sha256:[a-f0-9]{64}$/.test(digest)) {
-      await this.update('Preview build failed');
+      await this.update('🔴 Build failed');
       throw new Error('Missing build digest');
     }
 
-    if (!await this.update(closed ? 'Removing preview' : 'Deploying preview')) return;
+    if (!await this.update(closed ? '🟡 Removing' : '🟡 Deploying')) return;
 
     try {
-      await this.trigger.deploy({ repository, pr: String(payload.number), revision: pull.head.sha, digest: closed ? '' : digest });
-      if (closed) return await this.update('Preview removed');
+      await this.trigger.deploy({ repository, pr: String(this.number), revision: pull.head.sha, digest: closed ? '' : digest });
+      if (closed) return await this.update('⚪ Removed');
       if (!publicBase) return await this.update('Preview ready on the private cluster');
 
       const slug = repo.repo.toLowerCase().replaceAll('.', '-');
-      const origin = `https://${slug}-${payload.number}.${publicBase}`;
+      const origin = `https://${slug}-${this.number}.${publicBase}`;
       const url = origin + (linkPath || "/");
       const response = await fetch(origin + (healthPath || "/"), { redirect: 'error', signal: AbortSignal.timeout(15000) });
       if (response.status !== 200) throw new Error('HTTPS verification failed');
 
-      if (await this.update(`[Open preview](${url})`)) return url;
+      if (await this.update('🟢 Ready', url)) return url;
     } catch {
-      await this.update(closed ? 'Preview cleanup failed' : 'Preview deployment failed');
+      await this.update(closed ? '🔴 Cleanup failed' : '🔴 Deployment failed');
       throw new Error('Preview failed. Check the infrastructure workflow.');
     }
   }
