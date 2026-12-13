@@ -1,0 +1,56 @@
+name: Ask Codex
+
+on:
+  workflow_call:
+    secrets:
+      CODEX_SSH_KEY:
+        required: true
+    outputs:
+      approved-pr:
+        description: PR number after a positive automatic review and successful triggering run
+        value: ${{ jobs.ask.outputs.approved-pr }}
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+  id-token: write
+
+jobs:
+  ask:
+    if: >-
+      (github.repository_owner_id == '17593209' || github.repository_owner_id == '327151479') &&
+      github.event.repository.private &&
+      vars.CODEX_ENABLED == 'true' &&
+      github.ref == 'refs/heads/main' &&
+      ((github.event_name == 'issue_comment' &&
+        github.event.action == 'created' &&
+        github.actor_id == '17593209' &&
+        github.triggering_actor == github.actor &&
+        startsWith(github.event.comment.body, '/codex ')) ||
+       (github.event_name == 'workflow_run' &&
+        github.event.action == 'completed' &&
+        github.event.workflow_run.event == 'pull_request' &&
+        github.event.workflow_run.head_repository.id == github.event.repository.id &&
+        github.event.workflow_run.actor.id == 360378568 &&
+        startsWith(github.event.workflow_run.head_branch, 'renovate/')))
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    concurrency:
+      group: codex-worker
+      queue: max
+    outputs:
+      approved-pr: ${{ steps.codex.outputs.approved-pr }}
+    steps:
+      - uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c
+        with:
+          oauth-client-id: ${{ vars.CODEX_TS_CLIENT_ID }}
+          audience: ${{ vars.CODEX_TS_AUDIENCE }}
+          tags: tag:codex-ci
+
+      - uses: vahor-labs/actions/.github/actions/codex@a281830546bd28a21981ab0b9c115baf1e538b0b
+        id: codex
+        env:
+          CODEX_DESTINATION: ${{ vars.CODEX_DESTINATION }}
+          CODEX_HOSTS: ${{ vars.CODEX_KNOWN_HOSTS }}
+          CODEX_KEY: ${{ secrets.CODEX_SSH_KEY }}

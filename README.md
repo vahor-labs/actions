@@ -148,27 +148,38 @@ Set `PREVIEW_PATH` when the usable endpoint differs from the root, for example
 
 ## Ask Codex
 
-Use [the composite action](.github/actions/codex/action.yml) in a private
-repository on `issue_comment: {types: [created]}`. Gate the job on the numeric
-actor ID and a `/codex ` prefix before connecting to the worker. Grant
-`contents: read`, `pull-requests: read` and `issues: write`. Pin the action
-to a reviewed commit. Supply `actor-id`, `destination` (user@host),
-`known-hosts` and a dedicated `private-key` from trusted configuration.
+[The Codex workflow](.github/workflows/codex.yml) accepts private repositories
+owned by Vahor or vahor-labs on main. Vahor can ask questions with `/codex`
+on issues and same-repository PRs. Completed PR checks for vahor-renovate
+can request a comment review. Select the trusted CI workflow names in the
+caller and pin the reusable workflow to a reviewed commit.
 
-The SSH forced command receives one JSON object on stdin. It contains
-`repository`, default branch `revision`, issue `number`, `title`, `body`,
-`question`, PR `head` (null for issues) and the short-lived job `token`.
-Use only a trusted worker. Keep the token out of logs, Git config and
-the model environment. Return only the Markdown reply on stdout and
-exit nonzero on failure. Replies are visible to everyone with repo access.
-Forks, other base branches and stale PR heads are rejected.
+```yaml
+on:
+  issue_comment:
+    types: [created]
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
 
-For automatic review, use a completed `workflow_run` from trusted PR checks.
-Filter the source workflow, event, repository and bot actor in the caller.
-Supply `bot-id`, grant `pull-requests: write` and serialize requests per
-worker. The request replaces the question and body with `review: true`.
-Return JSON with a nonempty `summary` and a verdict of `approve` or `manual`.
-The action submits a comment review, suppresses duplicate checks for the same
-head and allows explicit CI reruns. Only a positive verdict on a successful
-run sets `approved-pr`. Callers must independently enforce merge policy, check
-all CI results and bind any merge to the triggering head SHA.
+jobs:
+  ask:
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+      id-token: write
+    uses: vahor-labs/actions/.github/workflows/codex.yml@main
+    secrets:
+      CODEX_SSH_KEY: ${{ secrets.CODEX_SSH_KEY }}
+```
+
+Set `CODEX_TS_CLIENT_ID`, `CODEX_TS_AUDIENCE`, `CODEX_DESTINATION` (user@host)
+and `CODEX_KNOWN_HOSTS` in the caller's variables. Use a dedicated forced
+command SSH key. The trusted worker receives the short-lived job token.
+Set `CODEX_ENABLED=true` after provisioning. Replies are visible to everyone
+with repository access.
+
+Only a positive verdict on a successful run sets `approved-pr`. Callers
+enforce merge policy, check all CI results and bind any merge to the
+triggering head SHA. Keep merge credentials in the caller.
