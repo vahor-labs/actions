@@ -28,6 +28,8 @@ jobs:
 
 Publishes Linux AMD64 images to `ghcr.io/<owner>/<repository>` (lowercase).
 Uses `GITHUB_TOKEN`; no deployment secrets needed.
+The build defaults to `ubuntu-latest`. For trusted builds, set `with.runner`
+to a self-hosted Linux runner label or scale set with Docker, Bash, curl and jq.
 
 ## Workflows
 
