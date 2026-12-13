@@ -1,9 +1,15 @@
 name: Ask Codex
-description: Send an authorized private issue or PR question to a dedicated SSH worker
+description: Prepare or publish a private Codex response
 outputs:
+  response:
+    description: Worker response for the publishing job
+    value: ${{ steps.request.outputs.response }}
   approved-pr:
     description: PR number after a positive automatic review and successful triggering run
     value: ${{ steps.request.outputs.approved-pr }}
+  review-id:
+    description: GitHub review bound to the approved revision
+    value: ${{ steps.request.outputs.review-id }}
 
 runs:
   using: composite
@@ -15,10 +21,17 @@ runs:
         CODEX_TOKEN: ${{ github.token }}
       with:
         script: |
-          const { ask, review } = await import(process.env.CODEX_ACTION_PATH + '/ask.mjs');
-          if (context.eventName === 'workflow_run') {
-            const number = await review(context, github);
-            if (number) core.setOutput('approved-pr', number);
+          const { prepare, publish } = await import(process.env.CODEX_ACTION_PATH + '/ask.mjs');
+          if (process.env.CODEX_RESPONSE) {
+            const approval = await publish(context, github, JSON.parse(process.env.CODEX_RESPONSE));
+            if (approval) {
+              core.setOutput('approved-pr', approval.number);
+              core.setOutput('review-id', approval.review);
+            }
           } else {
-            await ask(context, github);
+            const response = await prepare(context, github);
+            if (!response) return;
+            const json = JSON.stringify(response);
+            if (Buffer.byteLength(json) > 120000) throw new Error('Worker response too large');
+            core.setOutput('response', json);
           }
