@@ -38,6 +38,44 @@ Uses `GITHUB_TOKEN`; no deployment secrets needed.
 | [pr-build.yml](.github/workflows/pr-build.yml) | PR opened, synchronized or reopened | `contents: read`, `packages: write`, `pull-requests: write` |
 | [image-cleanup.yml](.github/workflows/image-cleanup.yml) | PR closed, schedule or manual dispatch | `contents: read`, `packages: write` |
 
+### GitHub review
+
+Call [github-review.yml](.github/workflows/github-review.yml) from the default
+branch. Set `REVIEW_ENDPOINT` to the HTTPS receiver URL ending in `/review`
+and `REVIEW_TOKEN` to a separate webhook secret for this repository.
+
+```yaml
+name: GitHub review
+
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize, ready_for_review]
+  issue_comment:
+    types: [created]
+  pull_request_review_comment:
+    types: [created]
+
+permissions: {}
+
+jobs:
+  review:
+    uses: vahor-labs/actions/.github/workflows/github-review.yml@main
+    with:
+      endpoint: ${{ vars.REVIEW_ENDPOINT }}
+    secrets:
+      review-token: ${{ secrets.REVIEW_TOKEN }}
+```
+
+Pin the workflow to a reviewed commit before enabling it. This job never
+checks out PR code. It sends repository, event, thread number and head SHA
+or comment ID, not patches, prompts or GitHub credentials.
+
+Same-repository Renovate PRs trigger automatically. Maintainers can comment
+`/review` on a PR, `/plan` on an issue, or `/review-comment 123` to assess a
+discussion comment in that thread. Reply `/review-comment` inline to assess
+the root review comment. Plans stop for human approval. Inline fork events
+may lack secrets. Use a discussion command for those PRs.
+
 ### Image tags
 
 - **Main:** `sha-<full SHA>`. Only the current head can update `main`.

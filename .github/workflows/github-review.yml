@@ -1,0 +1,42 @@
+name: GitHub review
+
+on:
+  workflow_call:
+    inputs:
+      endpoint:
+        description: HTTPS review webhook URL
+        type: string
+        required: true
+    secrets:
+      review-token:
+        required: true
+
+permissions: {}
+
+jobs:
+  dispatch:
+    if: >-
+      (github.event_name == 'pull_request_target' &&
+       !github.event.pull_request.draft &&
+       github.event.pull_request.head.repo.full_name == github.repository &&
+       contains(fromJSON('["renovate[bot]","vahor-renovate[bot]"]'), github.event.pull_request.user.login)) ||
+      (github.event.action == 'created' && github.event.comment.user.type == 'User' &&
+       (github.event_name == 'issue_comment' || github.event_name == 'pull_request_review_comment') &&
+       (github.event.comment.body == '/plan' || github.event.comment.body == '/review' ||
+        startsWith(github.event.comment.body, '/review-comment')))
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    concurrency:
+      group: review-${{ github.repository }}-${{ github.event.comment.id || github.event.pull_request.number }}
+      cancel-in-progress: false
+    steps:
+      - name: Send event identifiers
+        env:
+          ENDPOINT: ${{ inputs.endpoint }}
+          TOKEN: ${{ secrets.review-token }}
+          NUMBER: ${{ github.event.issue.number || github.event.pull_request.number }}
+          REVISION: ${{ github.event.comment.id || github.event.pull_request.head.sha }}
+        run: |
+          curl --fail --silent --show-error --output /dev/null --proto '=https' \
+            --connect-timeout 10 --max-time 300 --header "Authorization: Bearer $TOKEN" \
+            --request POST "$ENDPOINT/$GITHUB_REPOSITORY/$GITHUB_EVENT_NAME/$NUMBER/$REVISION"
