@@ -183,3 +183,14 @@ with repository access.
 Only a positive verdict on a successful run sets `approved-pr`. Callers
 enforce merge policy, check all CI results and bind any merge to the
 triggering head SHA. Keep merge credentials in the caller.
+
+The SSH job has read-only repository access. A separate job without SSH
+credentials publishes the response. Follow-ups include up to twelve recent
+commands and replies from the same thread. Use `/codex review` for a manual
+inline review. Manual commands never start a merge.
+
+Automatic reviews carry prior feedback and open threads forward. The worker
+returns a summary, verdict and up to ten findings with path, new-file line
+and body. Findings outside the added lines appear in the summary.
+Callers must verify the `review-id` against the latest review on the same
+head and recheck unresolved threads before merging.

@@ -8,16 +8,20 @@ on:
     outputs:
       approved-pr:
         description: PR number after a positive automatic review and successful triggering run
-        value: ${{ jobs.ask.outputs.approved-pr }}
+        value: ${{ jobs.publish.outputs.approved-pr }}
+      review-id:
+        description: Review ID for the merge policy to verify
+        value: ${{ jobs.publish.outputs.review-id }}
 
-permissions:
-  contents: read
-  issues: write
-  pull-requests: write
-  id-token: write
+permissions: {}
 
 jobs:
   ask:
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+      id-token: write
     if: >-
       (github.repository_owner_id == '17593209' || github.repository_owner_id == '327151479') &&
       github.event.repository.private &&
@@ -40,7 +44,7 @@ jobs:
       group: codex-worker
       queue: max
     outputs:
-      approved-pr: ${{ steps.codex.outputs.approved-pr }}
+      response: ${{ steps.codex.outputs.response }}
     steps:
       - uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c
         with:
@@ -48,9 +52,27 @@ jobs:
           audience: ${{ vars.CODEX_TS_AUDIENCE }}
           tags: tag:codex-ci
 
-      - uses: vahor-labs/actions/.github/actions/codex@a281830546bd28a21981ab0b9c115baf1e538b0b
+      - uses: vahor-labs/actions/.github/actions/codex@6885caa76a4bd38e7926a6b963cd42752c8af4e7
         id: codex
         env:
           CODEX_DESTINATION: ${{ vars.CODEX_DESTINATION }}
           CODEX_HOSTS: ${{ vars.CODEX_KNOWN_HOSTS }}
           CODEX_KEY: ${{ secrets.CODEX_SSH_KEY }}
+
+  publish:
+    needs: ask
+    if: needs.ask.outputs.response != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    outputs:
+      approved-pr: ${{ steps.codex.outputs.approved-pr }}
+      review-id: ${{ steps.codex.outputs.review-id }}
+    steps:
+      - uses: vahor-labs/actions/.github/actions/codex@6885caa76a4bd38e7926a6b963cd42752c8af4e7
+        id: codex
+        env:
+          CODEX_RESPONSE: ${{ needs.ask.outputs.response }}
