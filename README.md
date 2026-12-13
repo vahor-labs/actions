@@ -145,3 +145,20 @@ HTTPS probe at `PREVIEW_HEALTH` (default `/`).
 
 Set `PREVIEW_PATH` when the usable endpoint differs from the root, for example
 `/mcp` with a separate `/health` probe.
+
+## Ask Codex
+
+Use [the composite action](.github/actions/codex/action.yml) in a private
+repository on `issue_comment: {types: [created]}`. Gate the job on the numeric
+actor ID and a `/codex ` prefix before connecting to the worker. Grant
+`contents: read`, `pull-requests: read` and `issues: write`. Pin the action
+to a reviewed commit. Supply `actor-id`, `destination` (user@host),
+`known-hosts` and a dedicated `private-key` from trusted configuration.
+
+The SSH forced command receives one JSON object on stdin. It contains
+`repository`, default branch `revision`, issue `number`, `title`, `body`,
+`question`, PR `head` (null for issues) and the short-lived job `token`.
+Use only a trusted worker. Keep the token out of logs, Git config and
+the model environment. Return only the Markdown reply on stdout and
+exit nonzero on failure. Replies are visible to everyone with repo access.
+Forks, other base branches and stale PR heads are rejected.

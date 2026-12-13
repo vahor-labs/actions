@@ -1,0 +1,31 @@
+name: Ask Codex
+description: Send an authorized private issue or PR question to a dedicated SSH worker
+inputs:
+  actor-id:
+    description: Numeric GitHub user ID allowed to invoke the worker
+    required: true
+  destination:
+    description: SSH user@host with a forced command
+    required: true
+  known-hosts:
+    description: Verified SSH host keys
+    required: true
+  private-key:
+    description: Dedicated SSH client key
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
+      env:
+        CODEX_ACTION_PATH: ${{ github.action_path }}
+        CODEX_ACTOR: ${{ inputs.actor-id }}
+        CODEX_DESTINATION: ${{ inputs.destination }}
+        CODEX_HOSTS: ${{ inputs.known-hosts }}
+        CODEX_KEY: ${{ inputs.private-key }}
+        CODEX_TOKEN: ${{ github.token }}
+      with:
+        script: |
+          const { ask } = await import(process.env.CODEX_ACTION_PATH + '/ask.mjs');
+          await ask(context, github);
