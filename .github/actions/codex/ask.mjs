@@ -35,7 +35,7 @@ function runWorker(request) {
 export async function ask(context, github) {
   const { action, comment, issue, repository } = context.payload;
   if (context.eventName !== 'issue_comment' || action !== 'created' || !repository.private ||
-      comment.user.type !== 'User' || String(comment.user.id) !== process.env.CODEX_ACTOR ||
+      comment.user.type !== 'User' || comment.user.id !== 17593209 ||
       context.ref !== 'refs/heads/' + repository.default_branch) {
     throw new Error('Unauthorized Codex request');
   }
@@ -69,10 +69,9 @@ export async function ask(context, github) {
 // A completed check can refer to an old revision or a closed PR.
 export async function review(context, github) {
   const { repository, workflow_run: run, action } = context.payload;
-  const bot = process.env.CODEX_BOT;
   if (context.eventName !== 'workflow_run' || action !== 'completed' || !repository.private ||
       run.event !== 'pull_request' || run.head_repository?.id !== repository.id ||
-      run.actor.type !== 'Bot' || String(run.actor.id) !== bot ||
+      run.actor.type !== 'Bot' || run.actor.id !== 360378568 ||
       context.ref !== 'refs/heads/' + repository.default_branch) {
     throw new Error('Unauthorized automatic review');
   }

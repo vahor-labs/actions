@@ -1,22 +1,5 @@
 name: Ask Codex
 description: Send an authorized private issue or PR question to a dedicated SSH worker
-inputs:
-  actor-id:
-    description: Numeric GitHub user ID allowed to invoke the worker
-    required: true
-  bot-id:
-    description: Numeric bot ID allowed to trigger reviews via workflow_run
-    required: false
-  destination:
-    description: SSH user@host with a forced command
-    required: true
-  known-hosts:
-    description: Verified SSH host keys
-    required: true
-  private-key:
-    description: Dedicated SSH client key
-    required: true
-
 outputs:
   approved-pr:
     description: PR number after a positive automatic review and successful triggering run
@@ -29,11 +12,6 @@ runs:
       id: request
       env:
         CODEX_ACTION_PATH: ${{ github.action_path }}
-        CODEX_ACTOR: ${{ inputs.actor-id }}
-        CODEX_BOT: ${{ inputs.bot-id }}
-        CODEX_DESTINATION: ${{ inputs.destination }}
-        CODEX_HOSTS: ${{ inputs.known-hosts }}
-        CODEX_KEY: ${{ inputs.private-key }}
         CODEX_TOKEN: ${{ github.token }}
       with:
         script: |
