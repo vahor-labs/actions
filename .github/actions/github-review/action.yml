@@ -1,0 +1,25 @@
+name: GitHub Review
+description: Request an advisory code review, issue plan or comment assessment without checking out code.
+inputs:
+  origin:
+    description: HTTPS origin for the scoped review proxy
+    required: true
+  token:
+    description: Dedicated review proxy credential, never a gateway admin key
+    required: true
+  github-token:
+    description: Token for this repository only
+    default: ${{ github.token }}
+  auto:
+    description: Automatic same-repo PR reviews (renovate, all or off)
+    default: renovate
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        REVIEW_ORIGIN: ${{ inputs.origin }}
+        REVIEW_TOKEN: ${{ inputs.token }}
+        REVIEW_GITHUB_TOKEN: ${{ inputs.github-token }}
+        REVIEW_AUTO: ${{ inputs.auto }}
+      run: node "$GITHUB_ACTION_PATH/review.cjs"

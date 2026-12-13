@@ -38,6 +38,65 @@ Uses `GITHUB_TOKEN`; no deployment secrets needed.
 | [pr-build.yml](.github/workflows/pr-build.yml) | PR opened, synchronized or reopened | `contents: read`, `packages: write`, `pull-requests: write` |
 | [image-cleanup.yml](.github/workflows/image-cleanup.yml) | PR closed, schedule or manual dispatch | `contents: read`, `packages: write` |
 
+### Advisory GitHub reviews
+
+Use the [GitHub Review composite action](.github/actions/github-review) in a
+trusted workflow on the default branch. Replace `FULL_COMMIT_SHA` with a reviewed
+commit from this repository. Do not check out or execute PR code in this job.
+
+```yaml
+name: GitHub Review
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, ready_for_review]
+  issue_comment:
+    types: [created]
+  pull_request_review_comment:
+    types: [created]
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    concurrency:
+      group: advisory-${{ github.repository }}-${{ github.event.comment.id || github.event.pull_request.number }}
+      cancel-in-progress: true
+    steps:
+      - uses: vahor-labs/actions/.github/actions/github-review@FULL_COMMIT_SHA
+        with:
+          origin: ${{ vars.REVIEW_ORIGIN }}
+          token: ${{ secrets.REVIEW_TOKEN }}
+          auto: renovate
+```
+
+- `auto: renovate` reviews non-draft same-repository PRs by `renovate[bot]` or
+  `vahor-renovate[bot]`. Choose `all` for all same-repository authors or `off`
+  for command-only. Fork PRs never trigger automatic reviews.
+- Users with the **maintain** or **admin** role can post `/review` on a PR or
+  `/plan` on an issue. Plans stop for human approval; no command implements them.
+- `/review-comment 123` evaluates discussion comment ID 123 on the same issue
+  or PR. For an inline PR thread, reply `/review-comment` to assess its root.
+  Commands must be the entire comment. Bot comments and edits are ignored.
+- Results are advisory conversation comments, never approvals, merges or commits.
+  The action checks the first 100 comments for duplicates, rechecks PR head SHA
+  before posting and marks partial input (100 files or 80,000 characters).
+
+**Prerequisites:** a runner with Node 22+ and network access to a trusted HTTPS
+proxy. Set `REVIEW_ORIGIN` to its origin only. Allow only POST requests to
+`/p/github-review/v1/chat/completions`, with a dedicated scoped `REVIEW_TOKEN`.
+The proxy must enforce the profile, disable tools, isolate sessions and forbid
+model overrides. Do not expose a general gateway key. The endpoint must accept
+`messages` with `stream: false` and return `choices[0].message.content`.
+The action sends titles, bodies, selected comments and relevant patches to the
+endpoint. Review data retention before onboarding private repositories. Never
+run untrusted code under `pull_request_target`. Inline review comment workflows
+on fork PRs may lack secrets; use a maintainer discussion command instead.
+
+Test with `node --test .github/actions/github-review/review.test.cjs`.
+
 ### Image tags
 
 - **Main:** `sha-<full SHA>`. Only the current head can update `main`.
