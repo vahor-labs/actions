@@ -24,7 +24,9 @@ function runWorker(request) {
       timeout: 900_000,
       stdio: ['pipe', 'pipe', 'inherit'],
       env: { PATH: process.env.PATH },
-    });    if (result.status !== 0) throw new Error('Codex worker failed');    return result.stdout.trim();
+    });
+    if (result.status !== 0) throw new Error('Codex worker failed');
+    return result.stdout.trim();
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -62,4 +64,49 @@ export async function ask(context, github) {
     ...context.repo, issue_number: issue.number,
     body: `Codex · ${head ?? context.sha}\n\n${answer}`,
   });
+}
+
+// A completed check can refer to an old revision or a closed PR.
+export async function review(context, github) {
+  const { repository, workflow_run: run, action } = context.payload;
+  const bot = process.env.CODEX_BOT;
+  if (context.eventName !== 'workflow_run' || action !== 'completed' || !repository.private ||
+      run.event !== 'pull_request' || run.head_repository?.id !== repository.id ||
+      run.actor.type !== 'Bot' || String(run.actor.id) !== bot ||
+      context.ref !== 'refs/heads/' + repository.default_branch) {
+    throw new Error('Unauthorized automatic review');
+  }
+
+  const { data: pulls } = await github.rest.pulls.list({
+    ...context.repo, state: 'open', base: repository.default_branch,
+    head: context.repo.owner + ':' + run.head_branch,
+  });
+  const pr = pulls.find(p => p.head.sha === run.head_sha && p.head.repo?.id === repository.id);
+  if (!pr || pr.draft || pr.user.id !== run.actor.id) return;
+
+  const pull = { ...context.repo, pull_number: pr.number };
+  const marker = `<!-- codex-review:${pr.head.sha} -->`;
+  const reviews = await github.paginate(github.rest.pulls.listReviews, pull);
+  if (run.run_attempt === 1 && reviews.some(r =>
+    r.user?.login === 'github-actions[bot]' && r.body?.startsWith(marker))) return;
+
+  const response = runWorker({
+    repository: repository.full_name, revision: context.sha, head: pr.head.sha,
+    number: pr.number, title: pr.title, review: true,
+  });
+  const { verdict, summary } = JSON.parse(response);
+  if (!['approve', 'manual'].includes(verdict) ||
+      typeof summary !== 'string' || !summary.trim() || summary.length > 60000) {
+    throw new Error('Invalid review response');
+  }
+
+  const { data: current } = await github.rest.pulls.get(pull);
+  if (current.state !== 'open' || current.draft || current.head.sha !== pr.head.sha ||
+      current.base.ref !== repository.default_branch || current.base.sha !== context.sha) return;
+
+  await github.rest.pulls.createReview({
+    ...pull, commit_id: pr.head.sha, event: 'COMMENT',
+    body: `${marker}\nCodex · ${verdict === 'approve' ? 'Looks good' : 'Manual review needed'}\n\n${summary}`,
+  });
+  if (verdict === 'approve' && run.conclusion === 'success') return pr.number;
 }

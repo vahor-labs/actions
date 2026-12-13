@@ -162,3 +162,13 @@ Use only a trusted worker. Keep the token out of logs, Git config and
 the model environment. Return only the Markdown reply on stdout and
 exit nonzero on failure. Replies are visible to everyone with repo access.
 Forks, other base branches and stale PR heads are rejected.
+
+For automatic review, use a completed `workflow_run` from trusted PR checks.
+Filter the source workflow, event, repository and bot actor in the caller.
+Supply `bot-id`, grant `pull-requests: write` and serialize requests per
+worker. The request replaces the question and body with `review: true`.
+Return JSON with a nonempty `summary` and a verdict of `approve` or `manual`.
+The action submits a comment review, suppresses duplicate checks for the same
+head and allows explicit CI reruns. Only a positive verdict on a successful
+run sets `approved-pr`. Callers must independently enforce merge policy, check
+all CI results and bind any merge to the triggering head SHA.
