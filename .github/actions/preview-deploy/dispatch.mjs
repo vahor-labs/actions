@@ -91,12 +91,12 @@ export class PreviewTrigger {
 }
 
 export class PreviewStatus {
-  constructor(context, github, trigger) {
+  constructor(context, github, trigger, pull = context.payload.pull_request) {
     this.context = context;
     this.github = github;
     this.trigger = trigger;
-    this.pull = context.payload.pull_request;
-    this.number = context.payload.number;
+    this.pull = pull;
+    this.number = pull?.number;
   }
 
   comment(status, sha, url) {
@@ -135,18 +135,45 @@ export class PreviewStatus {
   }
 
   async run(digest, ...options) {
-    if (this.pull.head.repo?.full_name !== this.context.repo.owner + '/' + this.context.repo.repo) return;
-    if (this.context.payload.action === 'closed') return this.deploy('', ...options);
-    if (!/^sha256:[a-f0-9]{64}$/.test(digest)) {
+    const { repo } = this.context;
+    const repository = repo.owner + '/' + repo.repo;
+    const pull = this.pull;
+    if (pull && pull.head.repo?.full_name !== repository) return;
+    if (pull?.state === 'closed') {
+      if (!await this.deploy('', ...options)) return;
+    } else if (pull && !/^sha256:[a-f0-9]{64}$/.test(digest)) {
       await this.update('🔴 Build failed');
       throw new Error('Missing build digest');
     }
-    const comments = await this.github.paginate(this.github.rest.issues.listComments,
-      { ...this.context.repo, issue_number: this.number });
-    if (comments.some(c => isStatus(c) && /🟢 Ready|Preview ready on the private cluster/.test(c.body))) {
-      return this.deploy(digest, ...options);
+
+    const api = this.github;
+    const comments = await api.paginate(api.rest.issues.listCommentsForRepo, { ...repo, per_page: 100 });
+    const waiting = new Map();
+    for (const comment of comments) {
+      if (!isStatus(comment)) continue;
+      const number = Number(comment.issue_url.split('/').pop());
+      if (number === this.number && pull?.state === 'open' && /🟢 Ready|Preview ready on the private cluster/.test(comment.body)) {
+        return this.deploy(digest, ...options);
+      }
+      const match = /<!-- preview-image ([a-f0-9]{40}) (sha256:[a-f0-9]{64}) -->/.exec(comment.body);
+      if (match) waiting.set(number, match);
     }
-    await this.queue(digest);
+
+    // Only cleanup and periodic retries promote another PR.
+    if (waiting.size) {
+      const pulls = await api.paginate(api.rest.pulls.list, { ...repo, state: 'open', per_page: 100 });
+      for (const candidate of pulls.sort((a, b) => a.number - b.number)) {
+        const entry = waiting.get(candidate.number);
+        if (!entry || entry[1] !== candidate.head.sha || candidate.head.repo?.full_name !== repository) continue;
+        if (pull?.state === 'open') {
+          if (candidate.number < this.number) return this.queue(digest);
+          break;
+        }
+        const next = new PreviewStatus(this.context, api, this.trigger, candidate);
+        return next.deploy(entry[2], ...options);
+      }
+    }
+    if (pull?.state === 'open') return this.deploy(digest, ...options);
   }
 
   queue(digest) {
@@ -160,8 +187,8 @@ export class PreviewStatus {
     const pull = this.pull;
     if (pull.head.repo?.full_name !== repository) return;
 
-    const closed = this.context.payload.action === 'closed';
-    if (this.context.payload.action && !await this.update(closed ? '🟡 Removing' : '🟡 Deploying')) return;
+    const closed = pull.state === 'closed';
+    if (pull === this.context.payload.pull_request && !await this.update(closed ? '🟡 Removing' : '🟡 Deploying')) return;
 
     try {
       const outcome = await this.trigger.deploy({ repository, pr: String(this.number), revision: pull.head.sha, digest: closed ? '' : digest });
@@ -188,25 +215,4 @@ export class PreviewStatus {
 
 function isStatus(comment) {
   return comment.user?.login === 'github-actions[bot]' && comment.body?.startsWith('<!-- vahor-preview-status -->');
-}
-
-export async function drain(context, api, trigger, ...options) {
-  const { repo } = context;
-  const pulls = await api.paginate(api.rest.pulls.list, { ...repo, state: 'open', per_page: 100 });
-  const comments = await api.paginate(api.rest.issues.listCommentsForRepo, { ...repo, per_page: 100 });
-  const waiting = new Map();
-  for (const comment of comments) {
-    if (!isStatus(comment)) continue;
-    const match = /<!-- preview-image ([a-f0-9]{40}) (sha256:[a-f0-9]{64}) -->/.exec(comment.body);
-    if (match) waiting.set(Number(comment.issue_url.split('/').pop()), match);
-  }
-  for (const pull of pulls.sort((a, b) => a.number - b.number)) {
-    const entry = waiting.get(pull.number);
-    if (!entry || entry[1] !== pull.head.sha || pull.head.repo?.full_name !== repo.owner + '/' + repo.repo) continue;
-    const next = new PreviewStatus({
-      repo, runId: context.runId, serverUrl: context.serverUrl,
-      payload: { number: pull.number, pull_request: pull },
-    }, api, trigger);
-    return next.deploy(entry[2], ...options);
-  }
 }
