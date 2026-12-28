@@ -77,6 +77,9 @@ export class PreviewTrigger {
         if (run.status !== 'completed') continue;
         if (run.conclusion !== 'success') throw new Error('Deployment did not succeed');
 
+        const { jobs } = await request(actions + '/runs/' + result.workflow_run_id + '/jobs', token);
+        const marker = jobs.flatMap(job => job.steps || []).find(step => step.name === 'Preview queued');
+        if (marker?.conclusion === 'success') return 'queued';
         return;
       }
 
@@ -88,12 +91,12 @@ export class PreviewTrigger {
 }
 
 export class PreviewStatus {
-  constructor(context, github, trigger) {
+  constructor(context, github, trigger, pull = context.payload.pull_request) {
     this.context = context;
     this.github = github;
     this.trigger = trigger;
-    this.pull = context.payload.pull_request;
-    this.number = context.payload.number;
+    this.pull = pull;
+    this.number = pull?.number;
   }
 
   comment(status, sha, url) {
@@ -119,7 +122,7 @@ export class PreviewStatus {
     const args = { ...repo, issue_number: this.number };
     const marker = '<!-- vahor-preview-status -->';
     const comments = await this.github.paginate(this.github.rest.issues.listComments, args);
-    const existing = comments.find(item => item.user?.login === 'github-actions[bot]' && item.body?.includes(marker));
+    const existing = comments.find(isStatus);
     const { data: current } = await this.github.rest.pulls.get({ ...repo, pull_number: this.number });
 
     if (current.head.sha !== this.pull.head.sha || current.state !== this.pull.state) return false;
@@ -131,24 +134,69 @@ export class PreviewStatus {
     return true;
   }
 
-  async run(digest, publicBase, healthPath = "/", linkPath = "/") {
+  async run(digest, ...options) {
+    const { repo } = this.context;
+    const repository = repo.owner + '/' + repo.repo;
+    const pull = this.pull;
+    if (pull && pull.head.repo?.full_name !== repository) return;
+    if (pull?.state === 'closed') {
+      if (!await this.deploy('', ...options)) return;
+    } else if (pull && !/^sha256:[a-f0-9]{64}$/.test(digest)) {
+      await this.update('🔴 Build failed');
+      throw new Error('Missing build digest');
+    }
+
+    const api = this.github;
+    const comments = await api.paginate(api.rest.issues.listCommentsForRepo, { ...repo, per_page: 100 });
+    const waiting = new Map();
+    for (const comment of comments) {
+      if (!isStatus(comment)) continue;
+      const number = Number(comment.issue_url.split('/').pop());
+      if (number === this.number && pull?.state === 'open' && /🟢 Ready|Preview ready on the private cluster/.test(comment.body)) {
+        return this.deploy(digest, ...options);
+      }
+      const match = /<!-- preview-image ([a-f0-9]{40}) (sha256:[a-f0-9]{64}) -->/.exec(comment.body);
+      if (match) waiting.set(number, match);
+    }
+
+    // Only cleanup and periodic retries promote another PR.
+    if (waiting.size) {
+      const pulls = await api.paginate(api.rest.pulls.list, { ...repo, state: 'open', per_page: 100 });
+      for (const candidate of pulls.sort((a, b) => a.number - b.number)) {
+        const entry = waiting.get(candidate.number);
+        if (!entry || entry[1] !== candidate.head.sha || candidate.head.repo?.full_name !== repository) continue;
+        if (pull?.state === 'open') {
+          if (candidate.number < this.number) return this.queue(digest);
+          break;
+        }
+        const next = new PreviewStatus(this.context, api, this.trigger, candidate);
+        return next.deploy(entry[2], ...options);
+      }
+    }
+    if (pull?.state === 'open') return this.deploy(digest, ...options);
+  }
+
+  queue(digest) {
+    return this.update('🕓 Queued <!-- preview-image ' + this.pull.head.sha + ' ' + digest + ' -->');
+  }
+
+  async deploy(digest, publicBase, healthPath = "/", linkPath = "/") {
     const { repo } = this.context;
     const repository = repo.owner + '/' + repo.repo;
 
     const pull = this.pull;
     if (pull.head.repo?.full_name !== repository) return;
 
-    const closed = this.context.payload.action === 'closed';
-    if (!closed && !/^sha256:[a-f0-9]{64}$/.test(digest)) {
-      await this.update('🔴 Build failed');
-      throw new Error('Missing build digest');
-    }
-
-    if (!await this.update(closed ? '🟡 Removing' : '🟡 Deploying')) return;
+    const closed = pull.state === 'closed';
+    if (pull === this.context.payload.pull_request && !await this.update(closed ? '🟡 Removing' : '🟡 Deploying')) return;
 
     try {
-      await this.trigger.deploy({ repository, pr: String(this.number), revision: pull.head.sha, digest: closed ? '' : digest });
+      const outcome = await this.trigger.deploy({ repository, pr: String(this.number), revision: pull.head.sha, digest: closed ? '' : digest });
       if (closed) return await this.update('⚪ Removed');
+      if (outcome === 'queued') {
+        await this.queue(digest);
+        return;
+      }
       if (!publicBase) return await this.update('Preview ready on the private cluster');
 
       const slug = repo.repo.toLowerCase().replaceAll('.', '-');
@@ -163,4 +211,8 @@ export class PreviewStatus {
       throw new Error('Preview failed. Check the infrastructure workflow.');
     }
   }
+}
+
+function isStatus(comment) {
+  return comment.user?.login === 'github-actions[bot]' && comment.body?.startsWith('<!-- vahor-preview-status -->');
 }
