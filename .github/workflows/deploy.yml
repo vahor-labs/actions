@@ -8,7 +8,7 @@ on:
         default: false
       runner:
         type: string
-        description: Runner label or scale set for trusted builds
+        description: Runner label or scale set for trusted builds and private previews
         default: ubuntu-latest
     outputs:
       image:
@@ -31,7 +31,7 @@ jobs:
       (!inputs.preview && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) ||
       (github.event_name == 'pull_request' && github.event.action != 'closed' &&
       github.event.pull_request.head.repo.full_name == github.repository)
-    runs-on: ${{ inputs.runner }}
+    runs-on: ${{ (!inputs.preview || github.event.repository.private) && inputs.runner || 'ubuntu-latest' }}
     timeout-minutes: 30
     permissions:
       contents: read
@@ -90,7 +90,7 @@ jobs:
     concurrency:
       group: preview-queue-${{ github.repository }}
       queue: max
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event.repository.private && inputs.runner || 'ubuntu-latest' }}
     timeout-minutes: 35
     permissions:
       id-token: write

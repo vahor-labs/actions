@@ -40,6 +40,12 @@ to a self-hosted Linux runner label or scale set with Docker, Bash and GitHub CL
 | [pr-build.yml](.github/workflows/pr-build.yml) | PR opened, synchronized or reopened | `contents: read`, `packages: write`, `pull-requests: write` |
 | [image-cleanup.yml](.github/workflows/image-cleanup.yml) | PR closed, schedule or manual dispatch | `contents: read`, `packages: write` |
 
+For `deploy.yml` with `preview: true`, private repositories can set
+`with.runner` to a trusted, ephemeral runner scale set. The build and preview
+jobs run separately on that scale set. Only the preview job receives
+OIDC permissions. Allow its runner environment in the deployment identity
+before switching callers. Public previews stay on `ubuntu-latest`.
+
 ### Image tags
 
 - **Main:** `sha-<full SHA>`. Only the current head can update `main`.
