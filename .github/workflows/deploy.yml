@@ -92,9 +92,7 @@ jobs:
     permissions:
       pull-requests: write
     steps:
-      - uses: vahor-labs/actions/.github/actions/preview-deploy@f8f593995f7456f5833d182a2069685d26b19ee5
-        with:
-          report-build-failure: 'true'
+      - uses: vahor-labs/actions/.github/actions/preview-deploy/build-failure@0954f42d2ccb2ce29bca62ed688027d4cab1c2bd
 
   preview:
     name: Preview
@@ -115,7 +113,7 @@ jobs:
       pull-requests: write
     steps:
       - name: Deploy and report status
-        uses: vahor-labs/actions/.github/actions/preview-deploy@f8f593995f7456f5833d182a2069685d26b19ee5
+        uses: vahor-labs/actions/.github/actions/preview-deploy@0954f42d2ccb2ce29bca62ed688027d4cab1c2bd
         env:
           TRIGGER_IDENTITY: ${{ vars.PREVIEW_TRIGGER_IDENTITY }}
           TRIGGER_PROJECT: ${{ vars.PREVIEW_TRIGGER_PROJECT }}
