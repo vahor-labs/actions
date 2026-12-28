@@ -22,13 +22,13 @@ permissions:
   contents: read
 
 concurrency:
-  group: image-${{ github.repository }}-${{ github.event_name == 'schedule' && 'queue-' || '' }}${{ github.event.pull_request.number || github.ref }}
+  group: ${{ inputs.preview && 'preview' || 'image' }}-${{ github.repository }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
   build:
     if: >-
-      (github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) ||
+      (!inputs.preview && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) ||
       (github.event_name == 'pull_request' && github.event.action != 'closed' &&
       github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ${{ inputs.runner }}
@@ -84,47 +84,24 @@ jobs:
     name: Preview
     needs: build
     if: >-
-      always() && !cancelled() && inputs.preview && github.event_name == 'pull_request' &&
-      github.event.pull_request.head.repo.full_name == github.repository
+      always() && !cancelled() && inputs.preview &&
+      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
+    concurrency:
+      group: preview-queue-${{ github.repository }}
+      queue: max
     runs-on: ubuntu-latest
-    timeout-minutes: 18
+    timeout-minutes: 35
     permissions:
       id-token: write
       pull-requests: write
     steps:
       - name: Deploy and report status
-        uses: vahor-labs/actions/.github/actions/preview-deploy@1ea9d57e87a33be0ae1752907f79985610f70e17
+        uses: vahor-labs/actions/.github/actions/preview-deploy@dab26d35fef33ea402253491d33399659e9b81bc
         env:
           TRIGGER_IDENTITY: ${{ vars.PREVIEW_TRIGGER_IDENTITY }}
           TRIGGER_PROJECT: ${{ vars.PREVIEW_TRIGGER_PROJECT }}
           IMAGE_DIGEST: ${{ needs.build.result == 'success' && needs.build.outputs.digest || '' }}
-          PREVIEW_BASE: ${{ vars.PREVIEW_BASE }}
-          PREVIEW_HEALTH: ${{ vars.PREVIEW_HEALTH }}
-          PREVIEW_PATH: ${{ vars.PREVIEW_PATH }}
-
-  queue:
-    name: Process preview queue
-    needs: preview
-    if: >-
-      always() && !cancelled() && inputs.preview &&
-      (github.event_name == 'schedule' ||
-      (github.event_name == 'pull_request' && needs.preview.result == 'success' &&
-      github.event.pull_request.head.repo.full_name == github.repository))
-    concurrency:
-      group: preview-queue-${{ github.repository }}
-      cancel-in-progress: false
-    runs-on: ubuntu-latest
-    timeout-minutes: 18
-    permissions:
-      id-token: write
-      pull-requests: write
-    steps:
-      - name: Retry the oldest waiting preview
-        uses: vahor-labs/actions/.github/actions/preview-deploy@1ea9d57e87a33be0ae1752907f79985610f70e17
-        env:
-          DRAIN_QUEUE: 'true'
-          TRIGGER_IDENTITY: ${{ vars.PREVIEW_TRIGGER_IDENTITY }}
-          TRIGGER_PROJECT: ${{ vars.PREVIEW_TRIGGER_PROJECT }}
           PREVIEW_BASE: ${{ vars.PREVIEW_BASE }}
           PREVIEW_HEALTH: ${{ vars.PREVIEW_HEALTH }}
           PREVIEW_PATH: ${{ vars.PREVIEW_PATH }}
