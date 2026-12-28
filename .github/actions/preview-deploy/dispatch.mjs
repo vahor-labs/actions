@@ -42,7 +42,7 @@ export class PreviewTrigger {
     return Object.fromEntries(secrets.map(secret => [secret.secretKey, secret.secretValue]));
   }
 
-  async installationToken(credentials) {
+  async installationToken(credentials, access) {
     const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url');
     const now = Math.floor(Date.now() / 1000);
     const header = encode({ alg: 'RS256', typ: 'JWT' });
@@ -52,41 +52,54 @@ export class PreviewTrigger {
 
     const installation = credentials.PREVIEW_INSTALLATION_ID;
     const { token } = await request(`${github}/app/installations/${installation}/access_tokens`, data + '.' + signature, {
-      permissions: { actions: 'write' },
+      repositories: [credentials.PREVIEW_REPOSITORY.split('/')[1]],
+      permissions: { actions: access },
     });
 
     return token;
   }
 
-  async deploy(inputs) {
+  async withActions(access, operation) {
     const credentials = await this.credentials();
-    const token = await this.installationToken(credentials);
+    const token = await this.installationToken(credentials, access);
     const actions = `${github}/repos/${credentials.PREVIEW_REPOSITORY}/actions`;
-
     try {
-      const result = await request(actions + '/workflows/reconcile-previews.yml/dispatches', token, {
-        ref: 'main',
-        inputs,
-      });
-
-      if (!Number.isSafeInteger(result.workflow_run_id)) throw new Error('Missing workflow run ID');
-
-      for (let attempt = 0; attempt < 180; attempt++) {
-        await sleep(5000);
-        const run = await request(actions + '/runs/' + result.workflow_run_id, token);
-        if (run.status !== 'completed') continue;
-        if (run.conclusion !== 'success') throw new Error('Deployment did not succeed');
-
-        const { jobs } = await request(actions + '/runs/' + result.workflow_run_id + '/jobs', token);
-        const marker = jobs.flatMap(job => job.steps || []).find(step => step.name === 'Preview queued');
-        if (marker?.conclusion === 'success') return 'queued';
-        return;
-      }
-
-      throw new Error('Preview deployment timed out');
+      return await operation((path, body) => request(actions + path, token, body));
     } finally {
       await request(github + '/installation/token', token, undefined, 'DELETE');
     }
+  }
+
+  async outcome(api, id) {
+    const run = await api('/runs/' + id);
+    if (run.path !== '.github/workflows/reconcile-previews.yml' || run.head_branch !== 'main') {
+      throw new Error('Unexpected infrastructure workflow');
+    }
+    if (run.status !== 'completed') return 'pending';
+    if (run.conclusion !== 'success') return 'failed';
+
+    const { jobs } = await api('/runs/' + id + '/jobs');
+    const marker = jobs.flatMap(job => job.steps || []).find(step => step.name === 'Preview queued');
+    if (!marker) throw new Error('Missing preview outcome');
+    if (marker.conclusion === 'success') return 'queued';
+    if (marker.conclusion === 'skipped') return 'ready';
+    throw new Error('Unexpected preview outcome');
+  }
+
+  async deploy(inputs, onStarted) {
+    return this.withActions('write', async api => {
+      const result = await api('/workflows/reconcile-previews.yml/dispatches', { ref: 'main', inputs });
+      const id = result.workflow_run_id;
+      if (!Number.isSafeInteger(id)) throw new Error('Missing workflow run ID');
+      if (onStarted && !await onStarted(id)) return 'pending';
+
+      for (let attempt = 0; attempt < 180; attempt++) {
+        await sleep(5000);
+        const outcome = await this.outcome(api, id);
+        if (outcome !== 'pending') return outcome;
+      }
+      return 'pending';
+    });
   }
 }
 
@@ -123,6 +136,7 @@ export class PreviewStatus {
     const marker = '<!-- vahor-preview-status -->';
     const comments = await this.github.paginate(this.github.rest.issues.listComments, args);
     const existing = comments.find(isStatus);
+    if (this.marker && !existing?.body.includes(this.marker)) return false;
     const { data: current } = await this.github.rest.pulls.get({ ...repo, pull_number: this.number });
 
     if (current.head.sha !== this.pull.head.sha || current.state !== this.pull.state) return false;
@@ -149,19 +163,29 @@ export class PreviewStatus {
     const api = this.github;
     const comments = await api.paginate(api.rest.issues.listCommentsForRepo, { ...repo, per_page: 100 });
     const waiting = new Map();
+    const deploying = new Map();
     for (const comment of comments) {
       if (!isStatus(comment)) continue;
       const number = Number(comment.issue_url.split('/').pop());
       if (number === this.number && pull?.state === 'open' && /🟢 Ready|Preview ready on the private cluster/.test(comment.body)) {
         return this.deploy(digest, ...options);
       }
+      const active = /<!-- preview-deploying ([1-9][0-9]*) ([a-f0-9]{40}) (sha256:[a-f0-9]{64}) -->/.exec(comment.body);
+      if (active) deploying.set(number, active);
       const match = /<!-- preview-image ([a-f0-9]{40}) (sha256:[a-f0-9]{64}) -->/.exec(comment.body);
       if (match) waiting.set(number, match);
     }
 
     // Only cleanup and periodic retries promote another PR.
-    if (waiting.size) {
+    if (waiting.size || (!pull && deploying.size)) {
       const pulls = await api.paginate(api.rest.pulls.list, { ...repo, state: 'open', per_page: 100 });
+      if (!pull && deploying.size) {
+        const pending = pulls.filter(candidate =>
+          candidate.state === 'open' &&
+          candidate.head.repo?.full_name === repository &&
+          deploying.get(candidate.number)?.[2] === candidate.head.sha);
+        if (pending.length) await this.sync(pending, deploying, options);
+      }
       for (const candidate of pulls.sort((a, b) => a.number - b.number)) {
         const entry = waiting.get(candidate.number);
         if (!entry || entry[1] !== candidate.head.sha || candidate.head.repo?.full_name !== repository) continue;
@@ -176,11 +200,30 @@ export class PreviewStatus {
     if (pull?.state === 'open') return this.deploy(digest, ...options);
   }
 
+  async sync(pulls, deploying, options) {
+    // Read existing runs only. Newly queued images become eligible on the next pass.
+    await this.trigger.withActions('read', async actions => {
+      const errors = [];
+      for (const pull of pulls) {
+        const [marker, id, , image] = deploying.get(pull.number);
+        const status = new PreviewStatus(this.context, this.github, this.trigger, pull);
+        status.marker = marker;
+        try {
+          const outcome = await this.trigger.outcome(actions, id);
+          await status.finish(outcome, image, ...options);
+        } catch (error) {
+          errors.push(error);
+        }
+      }
+      if (errors.length) throw new AggregateError(errors, 'Preview status checks failed');
+    });
+  }
+
   queue(digest) {
     return this.update('🕓 Queued <!-- preview-image ' + this.pull.head.sha + ' ' + digest + ' -->');
   }
 
-  async deploy(digest, publicBase, healthPath = "/", linkPath = "/") {
+  async deploy(digest, ...options) {
     const { repo } = this.context;
     const repository = repo.owner + '/' + repo.repo;
 
@@ -190,26 +233,45 @@ export class PreviewStatus {
     const closed = pull.state === 'closed';
     if (pull === this.context.payload.pull_request && !await this.update(closed ? '🟡 Removing' : '🟡 Deploying')) return;
 
+    const record = async id => {
+      const marker = `<!-- preview-deploying ${id} ${pull.head.sha} ${digest} -->`;
+      if (!await this.update('🟡 Deploying ' + marker)) return false;
+      this.marker = marker;
+      return true;
+    };
+
+    let outcome;
     try {
-      const outcome = await this.trigger.deploy({ repository, pr: String(this.number), revision: pull.head.sha, digest: closed ? '' : digest });
-      if (closed) return await this.update('⚪ Removed');
-      if (outcome === 'queued') {
-        await this.queue(digest);
-        return;
-      }
-      if (!publicBase) return await this.update('Preview ready on the private cluster');
+      outcome = await this.trigger.deploy({
+        repository, pr: String(this.number), revision: pull.head.sha, digest: closed ? '' : digest,
+      }, closed ? undefined : record);
+    } catch (error) {
+      // A failure to read the run does not mean the deployment failed.
+      if (!this.marker) await this.update(closed ? '🔴 Cleanup failed' : '🔴 Deployment failed');
+      throw error;
+    }
+    return this.finish(outcome, digest, ...options);
+  }
 
-      const slug = repo.repo.toLowerCase().replaceAll('.', '-');
-      const origin = `https://${slug}-${this.number}.${publicBase}`;
-      const url = origin + (linkPath || "/");
-      const response = await fetch(origin + (healthPath || "/"), { redirect: 'error', signal: AbortSignal.timeout(15000) });
-      if (response.status !== 200) throw new Error('HTTPS verification failed');
-
-      if (await this.update('🟢 Ready', url)) return url;
-    } catch {
+  async finish(outcome, digest, publicBase, healthPath = "/", linkPath = "/") {
+    const closed = this.pull.state === 'closed';
+    if (outcome === 'pending' && !closed) return;
+    if (outcome === 'failed' || (closed && outcome !== 'ready')) {
       await this.update(closed ? '🔴 Cleanup failed' : '🔴 Deployment failed');
       throw new Error('Preview failed. Check the infrastructure workflow.');
     }
+    if (closed) return this.update('⚪ Removed');
+    if (outcome === 'queued') return this.queue(digest);
+    const { repo } = this.context;
+    if (!publicBase) return this.update('Preview ready on the private cluster');
+
+    const slug = repo.repo.toLowerCase().replaceAll('.', '-');
+    const origin = `https://${slug}-${this.number}.${publicBase}`;
+    const url = origin + (linkPath || "/");
+    const response = await fetch(origin + (healthPath || "/"), { redirect: 'error', signal: AbortSignal.timeout(15000) });
+    if (response.status !== 200) throw new Error('HTTPS verification failed');
+
+    if (await this.update('🟢 Ready', url)) return url;
   }
 }
 

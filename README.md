@@ -153,3 +153,11 @@ HTTPS probe at `PREVIEW_HEALTH` (default `/`).
 
 Set `PREVIEW_PATH` when the usable endpoint differs from the root, for example
 `/mcp` with a separate `/health` probe.
+
+For open PRs, the bot comment records the infrastructure run ID, head SHA
+and image digest in a hidden `preview-deploying` marker. If polling times
+out, the status stays Deploying. Scheduled dispatches on main check the
+existing run before promoting queued images. They skip closed PRs and
+superseded revisions. An unavailable API or HTTPS probe leaves the marker
+for the next check. A confirmed failure clears it. A full pool restores
+the queue marker with the original digest.
