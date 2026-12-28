@@ -148,6 +148,12 @@ export class PreviewStatus {
     return true;
   }
 
+  reportBuildFailure() {
+    const { owner, repo } = this.context.repo;
+    if (this.pull?.state !== 'open' || this.pull.head.repo?.full_name !== `${owner}/${repo}`) return;
+    return this.update('🔴 Build failed');
+  }
+
   async run(digest, ...options) {
     const { repo } = this.context;
     const repository = repo.owner + '/' + repo.repo;
@@ -156,7 +162,7 @@ export class PreviewStatus {
     if (pull?.state === 'closed') {
       if (!await this.deploy('', ...options)) return;
     } else if (pull && !/^sha256:[a-f0-9]{64}$/.test(digest)) {
-      await this.update('🔴 Build failed');
+      await this.reportBuildFailure();
       throw new Error('Missing build digest');
     }
 
