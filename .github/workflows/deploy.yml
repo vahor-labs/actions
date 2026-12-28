@@ -80,13 +80,37 @@ jobs:
             org.opencontainers.image.revision=${{ steps.image.outputs.revision }}
           build-args: APP_BUILD_SHA=${{ steps.image.outputs.revision }}
 
+      - name: Require an image digest for previews
+        if: inputs.preview && !steps.build.outputs.digest
+        run: |
+          echo "::error::Preview build returned no image digest"
+          exit 1
+
+  report-build-failure:
+    name: Report build failure
+    needs: build
+    if: >-
+      !cancelled() && inputs.preview && needs.build.result == 'failure' &&
+      github.event_name == 'pull_request' && github.event.action != 'closed' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ${{ github.event.repository.private && inputs.runner || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+    steps:
+      - uses: vahor-labs/actions/.github/actions/preview-deploy@aa170090d398b849f57b5fde91e29c292229bdaa
+        env:
+          IMAGE_DIGEST: ''
+
   preview:
     name: Preview
     needs: build
     if: >-
-      always() && !cancelled() && inputs.preview &&
-      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
-      (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
+      !cancelled() && inputs.preview &&
+      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && needs.build.result == 'skipped') ||
+       (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository &&
+        ((github.event.action == 'closed' && needs.build.result == 'skipped') ||
+         (github.event.action != 'closed' && needs.build.result == 'success'))))
     concurrency:
       group: preview-queue-${{ github.repository }}
       queue: max
@@ -97,11 +121,11 @@ jobs:
       pull-requests: write
     steps:
       - name: Deploy and report status
-        uses: vahor-labs/actions/.github/actions/preview-deploy@f54e1499e3248452bb2fde3ee5f9f6b286553409
+        uses: vahor-labs/actions/.github/actions/preview-deploy@aa170090d398b849f57b5fde91e29c292229bdaa
         env:
           TRIGGER_IDENTITY: ${{ vars.PREVIEW_TRIGGER_IDENTITY }}
           TRIGGER_PROJECT: ${{ vars.PREVIEW_TRIGGER_PROJECT }}
-          IMAGE_DIGEST: ${{ needs.build.result == 'success' && needs.build.outputs.digest || '' }}
+          IMAGE_DIGEST: ${{ needs.build.outputs.digest }}
           PREVIEW_BASE: ${{ vars.PREVIEW_BASE }}
           PREVIEW_HEALTH: ${{ vars.PREVIEW_HEALTH }}
           PREVIEW_PATH: ${{ vars.PREVIEW_PATH }}

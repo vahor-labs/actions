@@ -157,7 +157,8 @@ export class PreviewStatus {
       if (!await this.deploy('', ...options)) return;
     } else if (pull && !/^sha256:[a-f0-9]{64}$/.test(digest)) {
       await this.update('🔴 Build failed');
-      throw new Error('Missing build digest');
+      if (digest) throw new Error('Invalid build digest');
+      return;
     }
 
     const api = this.github;
