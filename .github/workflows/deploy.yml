@@ -93,11 +93,38 @@ jobs:
       pull-requests: write
     steps:
       - name: Deploy and report status
-        uses: vahor-labs/actions/.github/actions/preview-deploy@261044b1b55a05a062bbb2e21147cbbd5cf3f7f0
+        uses: vahor-labs/actions/.github/actions/preview-deploy@1ea9d57e87a33be0ae1752907f79985610f70e17
         env:
           TRIGGER_IDENTITY: ${{ vars.PREVIEW_TRIGGER_IDENTITY }}
           TRIGGER_PROJECT: ${{ vars.PREVIEW_TRIGGER_PROJECT }}
           IMAGE_DIGEST: ${{ needs.build.result == 'success' && needs.build.outputs.digest || '' }}
+          PREVIEW_BASE: ${{ vars.PREVIEW_BASE }}
+          PREVIEW_HEALTH: ${{ vars.PREVIEW_HEALTH }}
+          PREVIEW_PATH: ${{ vars.PREVIEW_PATH }}
+
+  queue:
+    name: Process preview queue
+    needs: preview
+    if: >-
+      always() && !cancelled() && inputs.preview &&
+      (github.event_name == 'schedule' ||
+      (github.event_name == 'pull_request' && needs.preview.result == 'success' &&
+      github.event.pull_request.head.repo.full_name == github.repository))
+    concurrency:
+      group: preview-queue-${{ github.repository }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    permissions:
+      id-token: write
+      pull-requests: write
+    steps:
+      - name: Retry the oldest waiting preview
+        uses: vahor-labs/actions/.github/actions/preview-deploy@1ea9d57e87a33be0ae1752907f79985610f70e17
+        env:
+          DRAIN_QUEUE: 'true'
+          TRIGGER_IDENTITY: ${{ vars.PREVIEW_TRIGGER_IDENTITY }}
+          TRIGGER_PROJECT: ${{ vars.PREVIEW_TRIGGER_PROJECT }}
           PREVIEW_BASE: ${{ vars.PREVIEW_BASE }}
           PREVIEW_HEALTH: ${{ vars.PREVIEW_HEALTH }}
           PREVIEW_PATH: ${{ vars.PREVIEW_PATH }}
