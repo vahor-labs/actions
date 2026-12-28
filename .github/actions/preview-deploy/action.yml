@@ -1,9 +1,5 @@
 name: Deploy a preview
 description: Dispatch a trusted build and maintain a single PR comment
-inputs:
-  report-build-failure:
-    description: Only update the PR comment for a failed build
-    default: 'false'
 outputs:
   url:
     description: Verified public URL
@@ -15,14 +11,9 @@ runs:
       id: deploy
       env:
         PREVIEW_ACTION_PATH: ${{ github.action_path }}
-        REPORT_BUILD_FAILURE: ${{ inputs.report-build-failure }}
       with:
         script: |
           const { PreviewTrigger, PreviewStatus } = await import(process.env.PREVIEW_ACTION_PATH + '/dispatch.mjs');
-          if (process.env.REPORT_BUILD_FAILURE === 'true') {
-            await new PreviewStatus(context, github).reportBuildFailure();
-            return;
-          }
           const status = new PreviewStatus(context, github, new PreviewTrigger());
           const url = await status.run(process.env.IMAGE_DIGEST, process.env.PREVIEW_BASE, process.env.PREVIEW_HEALTH, process.env.PREVIEW_PATH);
           if (typeof url === 'string') {
