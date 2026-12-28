@@ -80,13 +80,31 @@ jobs:
             org.opencontainers.image.revision=${{ steps.image.outputs.revision }}
           build-args: APP_BUILD_SHA=${{ steps.image.outputs.revision }}
 
+  report-build-failure:
+    name: Report build failure
+    needs: build
+    if: >-
+      !cancelled() && inputs.preview && needs.build.result == 'failure' &&
+      github.event_name == 'pull_request' && github.event.action != 'closed' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ${{ github.event.repository.private && inputs.runner || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+    steps:
+      - uses: vahor-labs/actions/.github/actions/preview-deploy@f8f593995f7456f5833d182a2069685d26b19ee5
+        with:
+          report-build-failure: 'true'
+
   preview:
     name: Preview
     needs: build
     if: >-
-      always() && !cancelled() && inputs.preview &&
-      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
-      (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
+      !cancelled() && inputs.preview &&
+      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && needs.build.result == 'skipped') ||
+       (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository &&
+        ((github.event.action == 'closed' && needs.build.result == 'skipped') ||
+         (github.event.action != 'closed' && needs.build.result == 'success'))))
     concurrency:
       group: preview-queue-${{ github.repository }}
       queue: max
@@ -97,7 +115,7 @@ jobs:
       pull-requests: write
     steps:
       - name: Deploy and report status
-        uses: vahor-labs/actions/.github/actions/preview-deploy@f54e1499e3248452bb2fde3ee5f9f6b286553409
+        uses: vahor-labs/actions/.github/actions/preview-deploy@f8f593995f7456f5833d182a2069685d26b19ee5
         env:
           TRIGGER_IDENTITY: ${{ vars.PREVIEW_TRIGGER_IDENTITY }}
           TRIGGER_PROJECT: ${{ vars.PREVIEW_TRIGGER_PROJECT }}
