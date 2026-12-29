@@ -126,6 +126,6 @@ jobs:
           TRIGGER_IDENTITY: ${{ vars.PREVIEW_TRIGGER_IDENTITY }}
           TRIGGER_PROJECT: ${{ vars.PREVIEW_TRIGGER_PROJECT }}
           IMAGE_DIGEST: ${{ needs.build.outputs.digest }}
-          PREVIEW_BASE: ${{ vars.PREVIEW_BASE }}
+          PREVIEW_BASE: ${{ vars.PREVIEW_BASE || 'preview.vahor.fr' }}
           PREVIEW_HEALTH: ${{ vars.PREVIEW_HEALTH }}
           PREVIEW_PATH: ${{ vars.PREVIEW_PATH }}
