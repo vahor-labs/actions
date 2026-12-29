@@ -54,62 +54,16 @@ before switching callers. Public previews stay on `ubuntu-latest`.
 
 Deploy by immutable digest, not the mutable `main` tag.
 
-### Pull-request previews
-
-Use `pull_request`, never `pull_request_target`. Preview URLs are generated under
-`preview.vahor.fr` from the repository name: lowercase, non-alphanumeric runs
-replaced with `-`, trimmed and limited to 46 characters. `vahor.fr` becomes
-`vahor-fr`, so its caller needs no inputs. Override only when necessary:
-
-```yaml
-with:
-  preview-prefix: my-app
-```
-
-The prefix must be a lowercase DNS label, at most 46 characters. The generated
-URLs are `https://<prefix>-pr-<number>.preview.vahor.fr/` and
-`https://<prefix>-sha-<first 12 head SHA characters>.preview.vahor.fr/`.
-The action probes the commit URL itself, not an appended endpoint.
-
-Your deployment system must:
-
-1. Watch for `preview-ready` and deploy the exact PR image.
-2. Route the stable PR hostname to the current preview.
-3. Restrict the commit-specific route to pods selected by the **full head SHA**,
-   not merely the 12-character hostname prefix or a shared PR selector. A missing
-   or stale commit must not fall back to another revision, redirect to the stable
-   route, or return an HTTP 200 default backend.
-4. Retain only the current commit route for each PR; remove the old route when
-   the PR head changes, and remove both routes when the PR closes.
-
-Readiness means HTTP 200 from that isolated commit route, not an application
-response containing a SHA. No application code, `deployment.json`, or PR
-`APP_BUILD_SHA` build argument is required. Full-SHA verification depends on the
-infrastructure routing contract above; the action cannot inspect pod selectors.
-The main-image workflow still passes `APP_BUILD_SHA` for the existing production
-endpoint.
-
 ## Preview comments
 
-One bot comment tracks **Building** → **Deploying** → **Ready**. The Building
-comment and image build run in parallel with separate job permissions;
-verification waits for both jobs before updating the comment.
+Use `pull_request` events for [automatic previews](#automatic-pr-previews).
+The workflow keeps one status comment per PR. After deployment, it checks
+the preview over HTTPS and verifies the PR head is still current. A successful
+probe adds a **Visit preview** link to the comment and a link to the job summary.
 
-Example (placeholder links, commit and timestamp):
-
-| Deployment | Actions | Updated |
-| :--- | :--- | :--- |
-| ✅ Ready · [PR preview](https://my-app-pr-42.preview.vahor.fr/) · [Commit preview](https://my-app-sha-a1b2c3d4e5f6.preview.vahor.fr/) | [Logs](https://github.com/example/my-app/actions/runs/123456789) · [`a1b2c3d`](https://github.com/example/my-app/commit/a1b2c3d4e5f67890123456789012345678901234) | 2026-11-01T12:00:00.000Z |
-
-- **Ready:** the HTTPS commit-specific URL returns HTTP 200 and the PR head is
-  still current. The comment shows both PR and commit preview links.
-- **Building / Deploying:** retain the stable PR link if already present in the
-  bot comment. The commit link is shown only after readiness succeeds. The stable
-  alias may be briefly unavailable while the single preview pod is replaced.
-- **Waiting:** checks every 5 seconds, for up to 15 minutes, with no-cache
-  requests and a maximum 10-second timeout per probe. Redirects are errors;
-  non-200 responses, network failures and timeouts are retried within the deadline.
-- **Failed or timed out:** no preview link. Rerun to check again.
+The default URL is `https://<repository>-<number>.preview.vahor.fr/`.
+The workflow lowercases the repository name and replaces dots with hyphens.
+For example, PR 42 in `my.app` links to `https://my-app-42.preview.vahor.fr/`.
 
 ## Image cleanup
 
@@ -147,12 +101,11 @@ The build has no deployment credentials. A fresh hosted job runs the pinned
 action without checking out PR code. Set repository variables
 `PREVIEW_TRIGGER_IDENTITY` and `PREVIEW_TRIGGER_PROJECT` to the Infisical
 identifiers. The identity must trust only the pinned reusable workflow.
-Leave `PREVIEW_BASE` unset for private deployments. For public deployments
-the check summary and PR comment link to the preview after a successful
-HTTPS probe at `PREVIEW_HEALTH` (default `/`).
 
-Set `PREVIEW_PATH` when the usable endpoint differs from the root, for example
-`/mcp` with a separate `/health` probe.
+Public and private repositories default to `preview.vahor.fr`. Set
+`PREVIEW_BASE` only to override the domain. The HTTPS probe and the link
+both default to `/`. Set `PREVIEW_HEALTH` for a different probe path and
+`PREVIEW_PATH` for a different link, such as `/health` and `/mcp` respectively.
 
 For open PRs, the bot comment records the infrastructure run ID, head SHA
 and image digest in a hidden `preview-deploying` marker. If polling times
